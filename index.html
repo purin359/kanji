@@ -1048,6 +1048,9 @@ dialog::backdrop {
     <button onclick="document.getElementById('importFile').click()">
      読み込み
     </button>
+    <button onclick="showStorageInfo()">
+        保存容量
+    </button>
     <input accept=".json" hidden="" id="importFile" type="file"/>
    </div>
    <div class="tabs">
@@ -1165,11 +1168,25 @@ dialog::backdrop {
        実機確認済み
       </label>
      </div>
-     <h3>
-      中タグ
-     </h3>
-     <div class="flex" id="middleChecks">
-     </div>
+     <div class="flex">
+    <h3>中タグ</h3>
+
+        <button
+            type="button"
+            id="middleToggleButton"
+            onclick="toggleMiddleChecks()"
+        >
+            ▲ 閉じる
+        </button>
+
+        <span
+            id="middleSelectedSummary"
+            class="muted hiddenUI"
+        ></span>
+    </div>
+
+    <div class="flex" id="middleChecks">
+    </div>
      <h3>
       小タグ（最大5つ）
      </h3>
@@ -1595,6 +1612,285 @@ $('project').onchange = e => { db.current = e.target.value; editId = null; selec
 
 $('defaultProject').onchange = e => { db.defaultId = e.target.checked ? project().id : null; persist(); };
 
+// バイト数を読みやすい容量表記に変換
+function formatStorageSize(bytes) {
+
+    if (!Number.isFinite(bytes) || bytes < 0) {
+        return '取得不可';
+    }
+
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+
+    let value = bytes;
+    let index = 0;
+
+    while (value >= 1024 && index < units.length - 1) {
+        value /= 1024;
+        index++;
+    }
+
+    return value.toFixed(index === 0 ? 0 : 2)
+        + ' ' + units[index];
+
+}
+
+// JSON換算のデータ容量を取得
+function getJsonStorageSize(data) {
+
+    return new TextEncoder()
+        .encode(JSON.stringify(data)).length;
+
+}
+
+// 保存容量の詳細画面
+async function showStorageInfo() {
+
+    // 保存処理の完了を待つ
+    await saveQueue;
+
+    let usage = null;
+    let quota = null;
+
+    // ブラウザの保存容量を取得
+    try {
+
+        if (navigator.storage?.estimate) {
+
+            const estimate =
+                await navigator.storage.estimate();
+
+            usage = estimate.usage ?? null;
+            quota = estimate.quota ?? null;
+
+        }
+
+    } catch (e) {
+
+        console.error('容量取得エラー:', e);
+
+    }
+
+    // 使用率・残り容量
+    const available =
+        Number.isFinite(usage) &&
+        Number.isFinite(quota) &&
+        quota > 0;
+
+    const percent = available
+        ? usage / quota * 100
+        : null;
+
+    const remaining = available
+        ? Math.max(0, quota - usage)
+        : null;
+
+    // 全データのJSON換算容量
+    const totalSize = getJsonStorageSize(db);
+
+    // 集計ごとの容量
+    const projectSizes = db.projects.map(p => ({
+
+        name: p.name,
+        size: getJsonStorageSize(p),
+        count: p.entries.length
+
+    }));
+
+    const projectTotal = projectSizes.reduce(
+        (sum, p) => sum + p.size, 0
+    );
+
+    // 全集計の登録件数
+    const totalCount = projectSizes.reduce(
+        (sum, p) => sum + p.count, 0
+    );
+
+    // 集計ごとの表示
+    const projectHtml = projectSizes.map(p => {
+
+        const ratio = projectTotal > 0
+            ? p.size / projectTotal * 100
+            : 0;
+
+        return `
+            <div class="subrow">
+
+                <div class="flex"
+                     style="justify-content:space-between">
+
+                    <strong>${esc(p.name)}</strong>
+
+                    <strong>
+                        ${formatStorageSize(p.size)}
+                    </strong>
+
+                </div>
+
+                <div class="muted">
+                    登録件数：${p.count.toLocaleString()}件
+                    ／ 構成比：${ratio.toFixed(2)}%
+                </div>
+
+                <div style="
+                    height:8px;
+                    background:#e1e7f0;
+                    border-radius:10px;
+                    overflow:hidden;
+                    margin-top:7px;
+                ">
+                    <div style="
+                        width:${ratio}%;
+                        height:100%;
+                        background:#245db4;
+                    "></div>
+                </div>
+
+            </div>
+        `;
+
+    }).join('');
+
+    // 詳細画面を表示
+    dialog(`
+
+        <div class="dialog-topbar">
+
+            <button
+                class="dialog-back-button"
+                onclick="$('dialog').close()"
+            >
+                戻る
+            </button>
+
+        </div>
+
+        <h2>保存容量</h2>
+
+        <div class="muted">
+            保存方式：IndexedDB
+        </div>
+
+        ${saveFailed ? `
+            <div class="notice" style="color:#b11b2b">
+                保存に失敗しています。
+                JSONバックアップを保存してください。
+            </div>
+        ` : ''}
+
+        <h3>ブラウザの保存容量（推定）</h3>
+
+        <div class="subrow">
+
+            <div class="flex"
+                 style="justify-content:space-between">
+                <span>現在の使用容量</span>
+                <strong>
+                    ${formatStorageSize(usage)}
+                </strong>
+            </div>
+
+            <div class="flex"
+                 style="justify-content:space-between">
+                <span>推定容量上限</span>
+                <strong>
+                    ${formatStorageSize(quota)}
+                </strong>
+            </div>
+
+            <div class="flex"
+                 style="justify-content:space-between">
+                <span>残り容量</span>
+                <strong>
+                    ${formatStorageSize(remaining)}
+                </strong>
+            </div>
+
+            <div class="flex"
+                 style="justify-content:space-between">
+                <span>使用率</span>
+                <strong>
+                    ${percent !== null
+                        ? percent.toFixed(4) + '%'
+                        : '取得不可'}
+                </strong>
+            </div>
+
+            <div style="
+                height:12px;
+                background:#e1e7f0;
+                border-radius:10px;
+                overflow:hidden;
+                margin-top:10px;
+            ">
+                <div style="
+                    width:${percent !== null
+                        ? Math.min(100, percent)
+                        : 0}%;
+                    height:100%;
+                    background:${
+                        percent >= 90 ? '#dc3545' :
+                        percent >= 70 ? '#d97706' :
+                        '#245db4'
+                    };
+                "></div>
+            </div>
+
+        </div>
+
+        <h3>漢字集計のデータ容量</h3>
+
+        <div class="subrow">
+
+            <div class="flex"
+                 style="justify-content:space-between">
+                <span>全データ容量</span>
+                <strong>
+                    ${formatStorageSize(totalSize)}
+                </strong>
+            </div>
+
+            <div class="flex"
+                 style="justify-content:space-between">
+                <span>集計数</span>
+                <strong>
+                    ${db.projects.length}個
+                </strong>
+            </div>
+
+            <div class="flex"
+                 style="justify-content:space-between">
+                <span>合計登録件数</span>
+                <strong>
+                    ${totalCount.toLocaleString()}件
+                </strong>
+            </div>
+
+        </div>
+
+        <h3>集計別データ容量</h3>
+
+        ${projectHtml}
+
+        <div class="muted" style="margin-top:15px">
+
+            ※ブラウザの保存容量は同一オリジン全体の推定値です。
+            他のサイトの保存データが含まれる場合があります。
+
+            <br>
+
+            ※漢字集計のデータ容量はJSON換算値です。
+            IndexedDBの実際の使用容量とは異なります。
+
+            <br>
+
+            ※容量単位は1024バイト換算です。
+
+        </div>
+
+    `);
+
+}
+
 function manageProjects() {
     dialog(`
         <div style="
@@ -1747,32 +2043,77 @@ function tagVisibleForScope(kind, tag, selectedMajor, selectedMiddle) {
 
 const previousTagSelection = { Major: [], Middle: [], Minor: [] };
 
-// 使用されている自由タグを自動取得
 function renderFreeTagFilter() {
+
     const p = project();
     const select = $('filterFreeTag');
     const wrap = $('freeTagFilterWrap');
 
-    // 現在の選択を保存
+    // 現在選択されている自由タグ
     const previous = filterSelected('filterFreeTag');
 
+    // 大・中・小タグの選択IDを直接取得
+    const majorIds = filterSelected('filterMajor');
+    const middleIds = filterSelected('filterMiddle');
+    const minorIds = filterSelected('filterMinor');
+
+    // 選択中のタグに所属する登録単語だけ取得
+    const entries = p.entries.filter(entry => {
+
+        // 大タグ
+        if (
+            majorIds.length > 0 &&
+            !majorIds.includes(entry.majorId)
+        ) {
+            return false;
+        }
+
+        // 中タグ
+        if (
+            middleIds.length > 0 &&
+            !(entry.middleIds || []).some(id =>
+                middleIds.includes(id)
+            )
+        ) {
+            return false;
+        }
+
+        // 小タグ
+        if (
+            minorIds.length > 0 &&
+            !(entry.minorIds || []).some(id =>
+                minorIds.includes(id)
+            )
+        ) {
+            return false;
+        }
+
+        return true;
+
+    }).sort((a, b) => compare(p, a, b));
+
+    // 絞り込んだ登録単語から自由タグを取得
     const tags = [...new Set(
-        p.entries.flatMap(entry =>
+        entries.flatMap(entry =>
             (entry.freeTags || [])
                 .map(tag => String(tag).trim())
                 .filter(Boolean)
         )
-    )].sort((a, b) => a.localeCompare(b, 'ja'));
+    )];
 
     // 自由タグが存在しない場合は非表示
     wrap.style.display = tags.length ? '' : 'none';
 
+    // プルダウンを更新
     select.innerHTML = tags.map(tag => `
-        <option value="${esc(tag)}"
-            ${previous.includes(tag) ? 'selected' : ''}>
+        <option
+            value="${esc(tag)}"
+            ${previous.includes(tag) ? 'selected' : ''}
+        >
             ${esc(tag)}
         </option>
     `).join('');
+
 }
 
 function renderFilters() {
@@ -2715,6 +3056,52 @@ function updateFreeTagLimits() {
     });
 }
 
+// 中タグの開閉状態
+let middleChecksCollapsed = false;
+
+// 中タグの開閉切り替え
+function toggleMiddleChecks() {
+
+    middleChecksCollapsed = !middleChecksCollapsed;
+
+    updateMiddleChecksDisplay();
+
+}
+
+// 中タグの表示状態を更新
+function updateMiddleChecksDisplay() {
+
+    const p = project();
+
+    const selectedIds = [
+        ...document.querySelectorAll('.middleChoice:checked')
+    ].map(input => input.value);
+
+    const selectedNames = p.middles
+        .filter(tag => selectedIds.includes(tag.id))
+        .map(tag => tag.name);
+
+    // 中タグ一覧の表示・非表示
+    $('middleChecks').classList.toggle(
+        'hiddenUI',
+        middleChecksCollapsed
+    );
+
+    // ボタンの文字を変更
+    $('middleToggleButton').textContent =
+        middleChecksCollapsed ? '▼ 開く' : '▲ 閉じる';
+
+    // 選択中のタグ名を表示
+    $('middleSelectedSummary').textContent =
+        '選択中：' + (selectedNames.join('、') || 'なし');
+
+    $('middleSelectedSummary').classList.toggle(
+        'hiddenUI',
+        !middleChecksCollapsed
+    );
+
+}
+
 /* ========================================
    親タグに応じた中タグ・小タグの表示
 ======================================== */
@@ -2772,11 +3159,16 @@ function renderLinkedTags(
             // 小タグの候補を更新
             renderLinkedMinors();
 
+            // 中タグの表示を更新
+            updateMiddleChecksDisplay();
+
         };
 
     });
 
     renderLinkedMinors(selectedMinorIds);
+
+    updateMiddleChecksDisplay();
 
 }
 
