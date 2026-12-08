@@ -1381,7 +1381,7 @@ dialog::backdrop {
 
 const standard = new Set(GRADES.flatMap(g => Array.from(g)));
 
-const KANJI = /^(?=\p{Script=Han}$)[^\u3005\u3006\u3007\u303B]$/u;
+const KANJI = /^(?![\u3005\u3006\u3007\u303B])\p{Script=Han}[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]?$/u;
 
 const $ = id => document.getElementById(id), uid = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random());
 
@@ -2413,7 +2413,7 @@ document.addEventListener('click',e => {
 function searchKanji() {
     const keyword = $('search').value.trim();
     const p = project();
-    if (Array.from(keyword).length === 1 && KANJI.test(keyword) &&
+    if (chars(keyword).length === 1 && KANJI.test(keyword) &&
         (standard.has(keyword) || p.entries.some(e => e.kanji.includes(keyword)))) {
         showChar(encodeURIComponent(keyword));
         return;
