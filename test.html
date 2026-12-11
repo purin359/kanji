@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta content="width=device-width,initial-scale=1" name="viewport"/>
   <title>
-   汎用漢字集計 test
+   汎用漢字集計　test
   </title>
   <style>
 :root {
@@ -1974,15 +1974,95 @@ function removeProject(id) { if (db.projects.length === 1)
 
     db.defaultId = db.current; persist(); manageProjects(); renderAll(); }
 
+// タグ優先順位の検索用キャッシュ
+let rankCache = null;
+
+function buildRankCache(p) {
+
+    return {
+        p,
+
+        majors: new Map(
+            p.majors.map((tag, i) => [tag.id, i])
+        ),
+
+        middles: new Map(
+            p.middles.map((tag, i) => [tag.id, i])
+        ),
+
+        minors: new Map(
+            p.minors.map((tag, i) => [tag.id, i])
+        ),
+
+        entries: new WeakMap()
+    };
+
+}
+
 function rank(p, e) {
 
+    // キャッシュが使用できる場合
+    if (rankCache?.p === p) {
+
+        const cached = rankCache.entries.get(e);
+
+        if (cached) return cached;
+
+        const major =
+            rankCache.majors.get(e.majorId) ?? 9999;
+
+        const middle = Math.min(
+            ...(e.middleIds || []).map(id =>
+                rankCache.middles.get(id) ?? 9999
+            ),
+            9999
+        );
+
+        const minor = Math.min(
+            ...(e.minorIds || []).map(id =>
+                rankCache.minors.get(id) ?? 9999
+            ),
+            9999
+        );
+
+        const result = [
+            major,
+            middle,
+            minor,
+            e.seq ?? 9999
+        ];
+
+        rankCache.entries.set(e, result);
+
+        return result;
+
+    }
+
+    // キャッシュがない場合は従来の処理
     const major = p.majors.findIndex(x => x.id === e.majorId);
 
-    const middle = Math.min(...(e.middleIds || []).map(id => { const i = p.middles.findIndex(x => x.id === id); return i < 0 ? 9999 : i; }), 9999);
+    const middle = Math.min(
+        ...(e.middleIds || []).map(id => {
+            const i = p.middles.findIndex(x => x.id === id);
+            return i < 0 ? 9999 : i;
+        }),
+        9999
+    );
 
-    const minor = Math.min(...(e.minorIds || []).map(id => { const i = p.minors.findIndex(x => x.id === id); return i < 0 ? 9999 : i; }), 9999);
+    const minor = Math.min(
+        ...(e.minorIds || []).map(id => {
+            const i = p.minors.findIndex(x => x.id === id);
+            return i < 0 ? 9999 : i;
+        }),
+        9999
+    );
 
-    return [major < 0 ? 9999 : major, middle, minor, e.seq ?? 9999];
+    return [
+        major < 0 ? 9999 : major,
+        middle,
+        minor,
+        e.seq ?? 9999
+    ];
 
 }
 
@@ -2656,17 +2736,20 @@ function getMissingMajorIds() {
 
 function renderTable() {
 
-    // 漢字表を描画する前にインデックスを作成
-    tableIndex = buildKanjiIndex(project());
+    const p = project();
+
+    rankCache = buildRankCache(p);
 
     try {
+
+        tableIndex = buildKanjiIndex(p);
 
         renderTableIndexed();
 
     } finally {
 
-        // 描画完了後にインデックスを解除
         tableIndex = null;
+        rankCache = null;
 
     }
 
