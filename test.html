@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta content="width=device-width,initial-scale=1" name="viewport"/>
   <title>
-   汎用漢字集計 test
+   汎用漢字集計　テスト
   </title>
   <style>
 :root {
@@ -3159,9 +3159,31 @@ function charButton(p, c, f, key) {
 
 function toggleGrade(id) {
 
+    // 折りたたみ状態を切り替える
     expanded[id] = !expanded[id];
 
-    renderTable();
+    const target = $(id);
+
+    if (!target) return;
+
+    // 対象部分の表示・非表示だけを変更
+    target.style.display = expanded[id]
+        ? 'none'
+        : target.classList.contains('grid')
+            ? 'grid'
+            : 'block';
+
+    // 見出しの三角マークを変更
+    const heading = target.previousElementSibling;
+
+    if (heading) {
+
+        heading.innerHTML = heading.innerHTML.replace(
+            /[▶▼]/,
+            expanded[id] ? '▶' : '▼'
+        );
+
+    }
 
 }
 
