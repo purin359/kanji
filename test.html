@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta content="width=device-width,initial-scale=1" name="viewport"/>
   <title>
-   汎用漢字集計　test
+   汎用漢字集計　Test
   </title>
   <style>
 :root {
@@ -2633,8 +2633,63 @@ $('filterFreeTag').addEventListener('change', () => {
     renderTable();
 });
 
+// タグ絞り込み結果の一時キャッシュ
+let filterCache = null;
+
 function filteredOccurrences(p, c, f = currentTagFilter()) {
-    return occurrences(p, c).filter(e => matchesTagFilter(e, f));
+
+    // タグ未選択なら絞り込み処理を省略
+    if (!f.active) {
+        return occurrences(p, c);
+    }
+
+    // 漢字表の描画中
+    if (filterCache && tableIndex?.p === p) {
+
+        // 検索条件ごとにキャッシュを作成
+        if (!filterCache.has(f)) {
+
+            filterCache.set(f, {
+                characters: new Map(),
+                entries: new WeakMap()
+            });
+
+        }
+
+        const cache = filterCache.get(f);
+
+        // 計算済みの漢字は結果を再利用
+        if (cache.characters.has(c)) {
+            return cache.characters.get(c);
+        }
+
+        const result = occurrences(p, c).filter(entry => {
+
+            // 登録データごとのタグ判定も再利用
+            if (!cache.entries.has(entry)) {
+
+                cache.entries.set(
+                    entry,
+                    matchesTagFilter(entry, f)
+                );
+
+            }
+
+            return cache.entries.get(entry);
+
+        });
+
+        cache.characters.set(c, result);
+
+        return result;
+
+    }
+
+    // 通常時は従来の処理
+    return occurrences(p, c).filter(
+        e => matchesTagFilter(e, f)
+    );
+
 }
 
 function clearTagFilters() {
@@ -2740,6 +2795,9 @@ function renderTable() {
 
     rankCache = buildRankCache(p);
 
+    // タグ絞り込み用キャッシュを初期化
+    filterCache = new WeakMap();
+
     try {
 
         tableIndex = buildKanjiIndex(p);
@@ -2750,6 +2808,7 @@ function renderTable() {
 
         tableIndex = null;
         rankCache = null;
+        filterCache = null;
 
     }
 
