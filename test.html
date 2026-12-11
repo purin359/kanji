@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta content="width=device-width,initial-scale=1" name="viewport"/>
   <title>
-   汎用漢字集計　テスト
+   汎用漢字集計 test
   </title>
   <style>
 :root {
@@ -2847,11 +2847,13 @@ function getMissingMajorIds() {
 
 function renderTable() {
 
+    // 漢字表を開いていない場合は描画しない
+    if (tab !== 'table') return;
+
     const p = project();
 
     rankCache = buildRankCache(p);
 
-    // タグ絞り込み用キャッシュを初期化
     filterCache = new WeakMap();
 
     try {
