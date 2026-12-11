@@ -1072,6 +1072,46 @@ dialog::backdrop {
 #memoTable tbody th[rowspan] {
     position: static;
 }
+
+/* 集計メモ：列幅の個別指定 */
+#memoTable table {
+    table-layout: fixed;
+    min-width: 0;
+}
+
+#memoTable th,
+#memoTable td {
+    min-width: 0;
+    width: auto;
+    overflow: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: normal;
+}
+
+#memoTable th button {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+#memoTable td select,
+#memoTable td input[type="text"] {
+    width: 100%;
+    min-width: 0 !important;
+    max-width: 100%;
+}
+
+#memoTable td input[type="checkbox"] {
+    width: 17px;
+    min-width: 17px;
+    flex-shrink: 0;
+}
+
+#memoTable td label {
+    max-width: 100%;
+    white-space: normal;
+}
 </style>
  </head>
  <body>
@@ -1196,7 +1236,7 @@ dialog::backdrop {
             追加後にリザルトへ移動
         </label>
 
-        <button onclick="resetEditor()">
+        <button onclick="if(confirm('入力内容をクリアしますか？')) resetEditor()">
             入力をクリア
         </button>
 
@@ -1385,6 +1425,9 @@ dialog::backdrop {
       <button onclick="insertAxis('col')">
        列を追加
       </button>
+      <button onclick="openMemoWidthSettings(-2)">
+        全列の横幅設定
+    </button>
      </div>
      <div class="flex" style="margin-top:10px">
 
@@ -1477,6 +1520,8 @@ const freshMemo = () => ({
     mode: 'check',
     colModes: ['check'],
     colStates: [null],
+    colWidths: [130],
+    rowHeaderWidth: 130,
     states: [
         { name: '未設定', color: '#ffffff' },
         { name: '完了', color: '#c9efcf' }
@@ -2653,15 +2698,28 @@ function updateTagSuggestions(open = true) {
 }
 
 function selectSuggestedTag(kind,id) {
-    const select=$('filter'+kind), option=[...select.options].find(x=>x.value===id);
-    if(!option) return;
+    const select = $('filter'+kind);
+    const option = [...select.options].find(x => x.value === id);
+
+    if (!option) return;
+
     const wasSelected = option.selected;
-    for (const other of select.options) other.selected = false;
+
+    for (const other of select.options) {
+        other.selected = false;
+    }
+
     option.selected = !wasSelected;
+
     onTagFilterChange();
-    openTagSuggestions();
-    $('tagSearchInput').focus();
+
+    // 検索欄をクリア
+    $('tagSearchInput').value = '';
+
+    // 検索候補を閉じる
+    closeTagSuggestions();
 }
+
 function tagSearchKeydown(e) {
     if(e.key==='Escape') closeTagSuggestions();
     if(e.key==='Enter') {
@@ -5478,10 +5536,12 @@ function updateMemoMergeControls() {
 }
 
 function normalizeMemoColumns(m) {
+    m.rowHeaderWidth ??= 130;
     m.merges ||= [];
 
     m.colModes ||= m.cols.map(() => m.mode || 'check');
     m.colStates ||= m.cols.map(() => null);
+    m.colWidths ||= [];
 
     m.colModes = m.cols.map((_, i) =>
         m.colModes[i] || m.mode || 'check'
@@ -5490,6 +5550,14 @@ function normalizeMemoColumns(m) {
     m.colStates = m.cols.map((_, i) =>
         m.colStates[i] ?? null
     );
+
+    m.colWidths = m.cols.map((_, i) => {
+        const width = Number(m.colWidths[i]);
+
+        return Number.isFinite(width) && width >= 60
+            ? Math.min(2000, Math.round(width))
+            : 130;
+    });
 }
 
 function memoColumnStates(m, i) {
@@ -5572,8 +5640,24 @@ function drawMemo() {
 
     const filter = $('stateFilter').value;
 
+    // 縦軸の幅
+    const rowHeaderWidth = m.rowHeaderWidth;
+
+    // 表全体の横幅
+    const totalWidth = rowHeaderWidth +
+        m.colWidths.reduce((sum, width) => sum + width, 0);
+
     let html = `
-        <table>
+        <table style="width:${totalWidth}px">
+
+        <colgroup>
+            <col style="width:${rowHeaderWidth}px">
+
+            ${m.colWidths.map(width => `
+                <col style="width:${width}px">
+            `).join('')}
+        </colgroup>
+
         <thead>
         <tr>
     `;
@@ -5584,7 +5668,9 @@ function drawMemo() {
             data-merge-row="-1"
             data-merge-col="-1"
         >
-            縦軸 ＼ 横軸
+            <button onclick="openMemoWidthSettings(-1)">
+                縦軸 ＼ 横軸
+            </button>
         </th>
     `;
 
@@ -5991,6 +6077,7 @@ function insertAxis(axis, index) {
     if (axis === 'col') {
         m.colModes.splice(index, 0, m.mode || 'check');
         m.colStates.splice(index, 0, null);
+        m.colWidths.splice(index, 0, 130);
     }
 
     persist();
@@ -6145,6 +6232,13 @@ function axisMenu(axis, i) {
         </div>
 
         ${axis === 'col' ? `
+
+            <div class="flex" style="margin-bottom:12px">
+                <button onclick="openMemoWidthSettings(${i})">
+                    列の横幅設定
+                </button>
+            </div>
+
             <div class="flex" style="margin-bottom:12px">
                 <label>
                     表示形式
@@ -6182,6 +6276,171 @@ function axisMenu(axis, i) {
                 onclick="axisAction('${axis}',${i},'delete')">削除</button>
         </div>
     `);
+}
+
+function openMemoWidthSettings(i = -1) {
+
+    const m = memo();
+
+    normalizeMemoColumns(m);
+
+    let indices = [];
+
+    if (i === -2) {
+
+        // 縦軸とすべてのデータ列
+        indices = [-1, ...m.cols.map((_, c) => c)];
+
+    } else if (i === -1) {
+
+        // 縦軸
+        indices = [-1];
+
+    } else {
+
+        // 列見出しの結合範囲を取得
+        const merge = findMemoMerge(m, -1, i);
+
+        if (merge) {
+
+            // 結合されている列をすべて表示
+            for (let c = merge.c1; c <= merge.c2; c++) {
+                indices.push(c);
+            }
+
+        } else {
+
+            indices = [i];
+
+        }
+
+    }
+
+    $('dialogContent').innerHTML = `
+
+        <div class="dialog-topbar">
+            <button
+                class="dialog-back-button"
+                onclick="closeMemoWidthSettings(${i})"
+            >
+                戻る
+            </button>
+        </div>
+
+        <h2>横幅設定</h2>
+
+        <p class="muted">
+            列ごとに60～2000pxで指定できます。
+        </p>
+
+        ${indices.map(c => `
+
+            <div class="subrow">
+
+                <div style="font-weight:bold">
+                    ${c === -1
+                        ? '縦軸'
+                        : `${c + 1}列目：${esc(m.cols[c])}`}
+                </div>
+
+                <div class="flex" style="margin-top:8px">
+
+                    <input
+                        type="number"
+                        min="60"
+                        max="2000"
+                        step="1"
+                        value="${c === -1
+                            ? m.rowHeaderWidth
+                            : m.colWidths[c]}"
+                        style="width:100px"
+                        onchange="setColWidth(${c},this)"
+                    >
+
+                    <span>px</span>
+
+                    <button
+                        onclick="
+                            setColWidth(${c},130);
+                            openMemoWidthSettings(${i});
+                        "
+                    >
+                        初期値に戻す
+                    </button>
+
+                </div>
+
+            </div>
+
+        `).join('')}
+
+    `;
+
+    if (!$('dialog').open) {
+        $('dialog').showModal();
+    }
+
+}
+
+
+function closeMemoWidthSettings(i) {
+
+    $('dialog').close();
+
+    if (i >= 0) {
+        axisMenu('col', i);
+    }
+
+}
+
+
+function setColWidth(i, input) {
+
+    const m = memo();
+
+    normalizeMemoColumns(m);
+
+    const width = Number(
+        typeof input === 'number'
+            ? input
+            : input.value
+    );
+
+    if (
+        !Number.isInteger(width) ||
+        width < 60 ||
+        width > 2000
+    ) {
+
+        alert('60～2000pxの整数を入力してください。');
+
+        if (typeof input !== 'number') {
+
+            input.value = i === -1
+                ? m.rowHeaderWidth
+                : m.colWidths[i];
+
+        }
+
+        return;
+
+    }
+
+    if (i === -1) {
+
+        // 縦軸の横幅
+        m.rowHeaderWidth = width;
+
+    } else {
+
+        // データ列の横幅
+        m.colWidths[i] = width;
+
+    }
+
+    persist();
+    drawMemo();
+
 }
 
 function setColMode(i, mode) {
@@ -6386,6 +6645,7 @@ function axisAction(axis, i, action) {
         if (axis === 'col') {
             m.colModes.splice(i, 1);
             m.colStates.splice(i, 1);
+            m.colWidths.splice(i, 1);
         }
 
         shiftCells(m, axis, i, -1, true);
@@ -6405,6 +6665,9 @@ function axisAction(axis, i, action) {
 
             [m.colStates[i], m.colStates[j]] =
                 [m.colStates[j], m.colStates[i]];
+
+            [m.colWidths[i], m.colWidths[j]] =
+                [m.colWidths[j], m.colWidths[i]];
         }
 
         const out = {};
