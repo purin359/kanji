@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta content="width=device-width,initial-scale=1" name="viewport"/>
   <title>
-   汎用漢字集計 test
+   汎用漢字集計　テスト
   </title>
   <style>
 :root {
@@ -2127,39 +2127,95 @@ function occurrences(p, c) {
 
 function representative(p, c) { return occurrences(p, c)[0]; }
 
-function pruneLowerPriorityStandard(p) {
+// 全漢字の代表用法を一括取得
+function buildRepresentativeMap(p) {
 
-    // 常用漢字は最優先の用法1件だけに所属させる。
+    const previousRankCache = rankCache;
 
-    // 常用漢字外は複数の用法をそのまま保持する。
+    rankCache = buildRankCache(p);
 
-    const winner = new Map();
+    try {
 
-    for (const entry of p.entries) {
+        const winners = new Map();
 
-        for (const c of entry.kanji) {
+        for (const entry of p.entries) {
 
-            if (!standard.has(c)) continue;
+            for (const char of entry.kanji) {
 
-            const prev = winner.get(c);
+                const previous = winners.get(char);
 
-            if (!prev || compare(p, entry, prev) < 0) winner.set(c, entry);
+                if (
+                    !previous ||
+                    compare(p, entry, previous) < 0
+                ) {
+                    winners.set(char, entry);
+                }
+
+            }
 
         }
 
+        return winners;
+
+    } finally {
+
+        rankCache = previousRankCache;
+
     }
-
-    for (const entry of p.entries) {
-
-        entry.kanji = entry.kanji.filter(c => !standard.has(c) || winner.get(c) === entry);
-
-    }
-
-    p.entries = p.entries.filter(entry => entry.kanji.length > 0);
 
 }
 
+function pruneLowerPriorityStandard(p) {
 
+    const previousRankCache = rankCache;
+
+    rankCache = buildRankCache(p);
+
+    try {
+
+        // 常用漢字は最優先の用法1件だけに所属させる
+        // 常用漢字外は複数の用法を保持する
+        const winner = new Map();
+
+        for (const entry of p.entries) {
+
+            for (const c of entry.kanji) {
+
+                if (!standard.has(c)) continue;
+
+                const prev = winner.get(c);
+
+                if (
+                    !prev ||
+                    compare(p, entry, prev) < 0
+                ) {
+                    winner.set(c, entry);
+                }
+
+            }
+
+        }
+
+        for (const entry of p.entries) {
+
+            entry.kanji = entry.kanji.filter(c =>
+                !standard.has(c) ||
+                winner.get(c) === entry
+            );
+
+        }
+
+        p.entries = p.entries.filter(
+            entry => entry.kanji.length > 0
+        );
+
+    } finally {
+
+        rankCache = previousRankCache;
+
+    }
+
+}
 
 function filterSelected(id) { return [...$(id).selectedOptions].map(x => x.value); }
 
@@ -3595,21 +3651,19 @@ function saveWords() {
 
         const messages = [];
 
+    // 保存前の代表用法を一括取得
+    const beforeRepresentativeMap = buildRepresentativeMap(p);
+
     // 保存前に登録されていた漢字
     const beforeKanji = new Set(
-        p.entries.flatMap(entry => entry.kanji)
+        beforeRepresentativeMap.keys()
     );
 
-    // 保存前に、各漢字をどの登録が代表しているか記録
-    // 常用漢字・非常用漢字の両方を対象とする
+    // 保存前の代表用法の登録IDを記録
     const beforeWinners = new Map();
 
-    for (const char of beforeKanji) {
-        const winner = representative(p, char);
-
-        if (winner) {
-            beforeWinners.set(char, winner.id);
-        }
+    for (const [char, entry] of beforeRepresentativeMap) {
+        beforeWinners.set(char, entry.id);
     }
 
     // 保存前に存在していた登録ID
@@ -3667,9 +3721,12 @@ function saveWords() {
     pruneLowerPriorityStandard(p);
     persist();
 
+    // 保存後の代表用法を一括取得
+    const afterRepresentativeMap = buildRepresentativeMap(p);
+
     // 保存後に実際に登録されている漢字
     const afterKanji = new Set(
-        p.entries.flatMap(entry => entry.kanji)
+        afterRepresentativeMap.keys()
     );
 
     // 今回新しく登録された漢字
@@ -3686,7 +3743,7 @@ function saveWords() {
     for (const char of afterKanji) {
 
         const beforeId = beforeWinners.get(char);
-        const afterEntry = representative(p, char);
+        const afterEntry = afterRepresentativeMap.get(char);
 
         if (
             beforeId &&
