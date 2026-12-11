@@ -1025,6 +1025,11 @@ dialog::backdrop {
     background: transparent;
     color: #a00000;
 }
+
+/* 検索タグの範囲内でのみ使用されている常用外漢字 */
+.char.scope-only {
+    border: 2px solid #000000;
+}
 </style>
  </head>
  <body>
@@ -2860,9 +2865,20 @@ function charButton(p, c, f, key) {
         c.includes(key) ||
         entries.some(x => x.word.includes(key));
 
+    // 検索範囲内でのみ使われている常用外漢字か判定
+    const scopeOnly =
+        !standard.has(c) &&
+        f.active &&
+        !missingMode &&
+        entries.length > 0 &&
+        !p.entries.some(entry =>
+            entry.kanji.includes(c) &&
+            !matchesTagFilter(entry, f)
+        );
+
     return `
         <button
-            class="char ${e ? 'used' : ''} ${matches ? '' : 'hidden'}"
+            class="char ${e ? 'used' : ''} ${matches ? '' : 'hidden'} ${scopeOnly ? 'scope-only' : ''}"
             style="${major ? 'background:' + major.color + ';' : ''}"
             onclick="showChar('${encodeURIComponent(c)}')"
         >
