@@ -1974,15 +1974,95 @@ function removeProject(id) { if (db.projects.length === 1)
 
     db.defaultId = db.current; persist(); manageProjects(); renderAll(); }
 
+// タグ優先順位の検索用キャッシュ
+let rankCache = null;
+
+function buildRankCache(p) {
+
+    return {
+        p,
+
+        majors: new Map(
+            p.majors.map((tag, i) => [tag.id, i])
+        ),
+
+        middles: new Map(
+            p.middles.map((tag, i) => [tag.id, i])
+        ),
+
+        minors: new Map(
+            p.minors.map((tag, i) => [tag.id, i])
+        ),
+
+        entries: new WeakMap()
+    };
+
+}
+
 function rank(p, e) {
 
+    // キャッシュが使用できる場合
+    if (rankCache?.p === p) {
+
+        const cached = rankCache.entries.get(e);
+
+        if (cached) return cached;
+
+        const major =
+            rankCache.majors.get(e.majorId) ?? 9999;
+
+        const middle = Math.min(
+            ...(e.middleIds || []).map(id =>
+                rankCache.middles.get(id) ?? 9999
+            ),
+            9999
+        );
+
+        const minor = Math.min(
+            ...(e.minorIds || []).map(id =>
+                rankCache.minors.get(id) ?? 9999
+            ),
+            9999
+        );
+
+        const result = [
+            major,
+            middle,
+            minor,
+            e.seq ?? 9999
+        ];
+
+        rankCache.entries.set(e, result);
+
+        return result;
+
+    }
+
+    // キャッシュがない場合は従来の処理
     const major = p.majors.findIndex(x => x.id === e.majorId);
 
-    const middle = Math.min(...(e.middleIds || []).map(id => { const i = p.middles.findIndex(x => x.id === id); return i < 0 ? 9999 : i; }), 9999);
+    const middle = Math.min(
+        ...(e.middleIds || []).map(id => {
+            const i = p.middles.findIndex(x => x.id === id);
+            return i < 0 ? 9999 : i;
+        }),
+        9999
+    );
 
-    const minor = Math.min(...(e.minorIds || []).map(id => { const i = p.minors.findIndex(x => x.id === id); return i < 0 ? 9999 : i; }), 9999);
+    const minor = Math.min(
+        ...(e.minorIds || []).map(id => {
+            const i = p.minors.findIndex(x => x.id === id);
+            return i < 0 ? 9999 : i;
+        }),
+        9999
+    );
 
-    return [major < 0 ? 9999 : major, middle, minor, e.seq ?? 9999];
+    return [
+        major < 0 ? 9999 : major,
+        middle,
+        minor,
+        e.seq ?? 9999
+    ];
 
 }
 
@@ -1996,43 +2076,146 @@ function compare(p, a, b) {
 
 }
 
-function occurrences(p, c) { return p.entries.filter(e => e.kanji.includes(c)).sort((a, b) => compare(p, a, b)); }
+// 漢字検索用の一時インデックス
+let tableIndex = null;
 
-function representative(p, c) { return occurrences(p, c)[0]; }
+// 漢字ごとの登録データをまとめる
+function buildKanjiIndex(p) {
 
-function pruneLowerPriorityStandard(p) {
-
-    // 常用漢字は最優先の用法1件だけに所属させる。
-
-    // 常用漢字外は複数の用法をそのまま保持する。
-
-    const winner = new Map();
+    const index = new Map();
 
     for (const entry of p.entries) {
 
-        for (const c of entry.kanji) {
+        for (const c of new Set(entry.kanji)) {
 
-            if (!standard.has(c)) continue;
+            if (!index.has(c)) {
+                index.set(c, []);
+            }
 
-            const prev = winner.get(c);
-
-            if (!prev || compare(p, entry, prev) < 0) winner.set(c, entry);
+            index.get(c).push(entry);
 
         }
 
     }
 
-    for (const entry of p.entries) {
+    // 既存の優先順位に従って並べ替え
+    for (const entries of index.values()) {
 
-        entry.kanji = entry.kanji.filter(c => !standard.has(c) || winner.get(c) === entry);
+        entries.sort((a, b) => compare(p, a, b));
 
     }
 
-    p.entries = p.entries.filter(entry => entry.kanji.length > 0);
+    return { p, index };
 
 }
 
+// 漢字の登録データを取得
+function occurrences(p, c) {
 
+    // インデックスがある場合は直接取得
+    if (tableIndex?.p === p) {
+
+        return tableIndex.index.get(c) || [];
+
+    }
+
+    // インデックスがない場合は従来の検索
+    return p.entries.filter(e => e.kanji.includes(c))
+        .sort((a, b) => compare(p, a, b));
+
+}
+
+function representative(p, c) { return occurrences(p, c)[0]; }
+
+// 全漢字の代表用法を一括取得
+function buildRepresentativeMap(p) {
+
+    const previousRankCache = rankCache;
+
+    rankCache = buildRankCache(p);
+
+    try {
+
+        const winners = new Map();
+
+        for (const entry of p.entries) {
+
+            for (const char of entry.kanji) {
+
+                const previous = winners.get(char);
+
+                if (
+                    !previous ||
+                    compare(p, entry, previous) < 0
+                ) {
+                    winners.set(char, entry);
+                }
+
+            }
+
+        }
+
+        return winners;
+
+    } finally {
+
+        rankCache = previousRankCache;
+
+    }
+
+}
+
+function pruneLowerPriorityStandard(p) {
+
+    const previousRankCache = rankCache;
+
+    rankCache = buildRankCache(p);
+
+    try {
+
+        // 常用漢字は最優先の用法1件だけに所属させる
+        // 常用漢字外は複数の用法を保持する
+        const winner = new Map();
+
+        for (const entry of p.entries) {
+
+            for (const c of entry.kanji) {
+
+                if (!standard.has(c)) continue;
+
+                const prev = winner.get(c);
+
+                if (
+                    !prev ||
+                    compare(p, entry, prev) < 0
+                ) {
+                    winner.set(c, entry);
+                }
+
+            }
+
+        }
+
+        for (const entry of p.entries) {
+
+            entry.kanji = entry.kanji.filter(c =>
+                !standard.has(c) ||
+                winner.get(c) === entry
+            );
+
+        }
+
+        p.entries = p.entries.filter(
+            entry => entry.kanji.length > 0
+        );
+
+    } finally {
+
+        rankCache = previousRankCache;
+
+    }
+
+}
 
 function filterSelected(id) { return [...$(id).selectedOptions].map(x => x.value); }
 
@@ -2506,8 +2689,63 @@ $('filterFreeTag').addEventListener('change', () => {
     renderTable();
 });
 
+// タグ絞り込み結果の一時キャッシュ
+let filterCache = null;
+
 function filteredOccurrences(p, c, f = currentTagFilter()) {
-    return occurrences(p, c).filter(e => matchesTagFilter(e, f));
+
+    // タグ未選択なら絞り込み処理を省略
+    if (!f.active) {
+        return occurrences(p, c);
+    }
+
+    // 漢字表の描画中
+    if (filterCache && tableIndex?.p === p) {
+
+        // 検索条件ごとにキャッシュを作成
+        if (!filterCache.has(f)) {
+
+            filterCache.set(f, {
+                characters: new Map(),
+                entries: new WeakMap()
+            });
+
+        }
+
+        const cache = filterCache.get(f);
+
+        // 計算済みの漢字は結果を再利用
+        if (cache.characters.has(c)) {
+            return cache.characters.get(c);
+        }
+
+        const result = occurrences(p, c).filter(entry => {
+
+            // 登録データごとのタグ判定も再利用
+            if (!cache.entries.has(entry)) {
+
+                cache.entries.set(
+                    entry,
+                    matchesTagFilter(entry, f)
+                );
+
+            }
+
+            return cache.entries.get(entry);
+
+        });
+
+        cache.characters.set(c, result);
+
+        return result;
+
+    }
+
+    // 通常時は従来の処理
+    return occurrences(p, c).filter(
+        e => matchesTagFilter(e, f)
+    );
+
 }
 
 function clearTagFilters() {
@@ -2608,6 +2846,33 @@ function getMissingMajorIds() {
 }
 
 function renderTable() {
+
+    // 漢字表を開いていない場合は描画しない
+    if (tab !== 'table') return;
+
+    const p = project();
+
+    rankCache = buildRankCache(p);
+
+    filterCache = new WeakMap();
+
+    try {
+
+        tableIndex = buildKanjiIndex(p);
+
+        renderTableIndexed();
+
+    } finally {
+
+        tableIndex = null;
+        rankCache = null;
+        filterCache = null;
+
+    }
+
+}
+
+function renderTableIndexed() {
 
     renderFreeTagFilter();
     updateTagDisplayControls();
@@ -2872,16 +3137,13 @@ function charButton(p, c, f, key) {
         c.includes(key) ||
         entries.some(x => x.word.includes(key));
 
-    // 検索範囲内でのみ使われている常用外漢字か判定
+        // 検索範囲内でのみ使われている常用外漢字か判定
     const scopeOnly =
         !standard.has(c) &&
         f.active &&
         !missingMode &&
         entries.length > 0 &&
-        !p.entries.some(entry =>
-            entry.kanji.includes(c) &&
-            !matchesTagFilter(entry, f)
-        );
+        entries.length === occurrences(p, c).length;
 
     return `
         <button
@@ -2897,9 +3159,31 @@ function charButton(p, c, f, key) {
 
 function toggleGrade(id) {
 
+    // 折りたたみ状態を切り替える
     expanded[id] = !expanded[id];
 
-    renderTable();
+    const target = $(id);
+
+    if (!target) return;
+
+    // 対象部分の表示・非表示だけを変更
+    target.style.display = expanded[id]
+        ? 'none'
+        : target.classList.contains('grid')
+            ? 'grid'
+            : 'block';
+
+    // 見出しの三角マークを変更
+    const heading = target.previousElementSibling;
+
+    if (heading) {
+
+        heading.innerHTML = heading.innerHTML.replace(
+            /[▶▼]/,
+            expanded[id] ? '▶' : '▼'
+        );
+
+    }
 
 }
 
@@ -3391,21 +3675,19 @@ function saveWords() {
 
         const messages = [];
 
+    // 保存前の代表用法を一括取得
+    const beforeRepresentativeMap = buildRepresentativeMap(p);
+
     // 保存前に登録されていた漢字
     const beforeKanji = new Set(
-        p.entries.flatMap(entry => entry.kanji)
+        beforeRepresentativeMap.keys()
     );
 
-    // 保存前に、各漢字をどの登録が代表しているか記録
-    // 常用漢字・非常用漢字の両方を対象とする
+    // 保存前の代表用法の登録IDを記録
     const beforeWinners = new Map();
 
-    for (const char of beforeKanji) {
-        const winner = representative(p, char);
-
-        if (winner) {
-            beforeWinners.set(char, winner.id);
-        }
+    for (const [char, entry] of beforeRepresentativeMap) {
+        beforeWinners.set(char, entry.id);
     }
 
     // 保存前に存在していた登録ID
@@ -3463,9 +3745,12 @@ function saveWords() {
     pruneLowerPriorityStandard(p);
     persist();
 
+    // 保存後の代表用法を一括取得
+    const afterRepresentativeMap = buildRepresentativeMap(p);
+
     // 保存後に実際に登録されている漢字
     const afterKanji = new Set(
-        p.entries.flatMap(entry => entry.kanji)
+        afterRepresentativeMap.keys()
     );
 
     // 今回新しく登録された漢字
@@ -3482,7 +3767,7 @@ function saveWords() {
     for (const char of afterKanji) {
 
         const beforeId = beforeWinners.get(char);
-        const afterEntry = representative(p, char);
+        const afterEntry = afterRepresentativeMap.get(char);
 
         if (
             beforeId &&
