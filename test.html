@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta content="width=device-width,initial-scale=1" name="viewport"/>
   <title>
-   汎用漢字集計　Test
+   汎用漢字集計 test
   </title>
   <style>
 :root {
@@ -3079,16 +3079,13 @@ function charButton(p, c, f, key) {
         c.includes(key) ||
         entries.some(x => x.word.includes(key));
 
-    // 検索範囲内でのみ使われている常用外漢字か判定
+        // 検索範囲内でのみ使われている常用外漢字か判定
     const scopeOnly =
         !standard.has(c) &&
         f.active &&
         !missingMode &&
         entries.length > 0 &&
-        !p.entries.some(entry =>
-            entry.kanji.includes(c) &&
-            !matchesTagFilter(entry, f)
-        );
+        entries.length === occurrences(p, c).length;
 
     return `
         <button
