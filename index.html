@@ -1037,6 +1037,41 @@ dialog::backdrop {
         border-width: 1px;
     }
 }
+
+/* セル結合モード */
+#memoTable.merge-mode th,
+#memoTable.merge-mode td {
+    cursor: crosshair;
+}
+
+/* 結合モード中は通常のセル操作を無効化 */
+#memoTable.merge-mode button,
+#memoTable.merge-mode input,
+#memoTable.merge-mode select,
+#memoTable.merge-mode label {
+    pointer-events: none;
+}
+
+/* 選択範囲 */
+#memoTable .merge-selected {
+    background: #bfdbfe !important;
+    box-shadow: inset 0 0 0 2px #3b82f6;
+    opacity: 1 !important;
+}
+
+/* 結合セルの表示 */
+#memoTable th[rowspan],
+#memoTable td[rowspan],
+#memoTable th[colspan],
+#memoTable td[colspan] {
+    vertical-align: middle;
+    text-align: center;
+}
+
+/* 縦方向に結合した行名は中央に表示 */
+#memoTable tbody th[rowspan] {
+    position: static;
+}
 </style>
  </head>
  <body>
@@ -1351,6 +1386,39 @@ dialog::backdrop {
        列を追加
       </button>
      </div>
+     <div class="flex" style="margin-top:10px">
+
+        <button
+            id="memoMergeModeButton"
+            onclick="toggleMemoMergeMode()"
+        >
+            セル結合モード
+        </button>
+
+        <button
+            id="memoMergeButton"
+            class="hiddenUI"
+            onclick="mergeMemoCells()"
+            disabled
+        >
+            結合
+        </button>
+
+        <button
+            id="memoUnmergeButton"
+            class="hiddenUI"
+            onclick="unmergeMemoCells()"
+            disabled
+        >
+            結合解除
+        </button>
+
+        <span
+            id="memoMergeMessage"
+            class="muted"
+        ></span>
+
+    </div>
      <p class="muted">
         行・列の名前をクリックすると、名前変更・挿入・削除・移動ができます。
         列では表示形式やプルダウンの選択肢も設定できます。
@@ -1405,6 +1473,7 @@ const freshMemo = () => ({
     rows: ['行1'],
     cols: ['列1'],
     cells: {},
+    merges: [],
     mode: 'check',
     colModes: ['check'],
     colStates: [null],
@@ -5099,7 +5168,318 @@ else p.entries.forEach(e => e.minorIds = e.minorIds.filter(x => x !== id)); pers
 
 function memo() { const p = project(); return p.memos.find(m => m.id === p.memoId) || p.memos[0]; }
 
+// セル結合モード
+let memoMergeMode = false;
+
+// 選択範囲の開始・終了位置
+let memoMergeStart = null;
+let memoMergeEnd = null;
+
+// 2つの範囲が重なっているか
+function memoRangesOverlap(a, b) {
+
+    return (
+        a.r1 <= b.r2 &&
+        a.r2 >= b.r1 &&
+        a.c1 <= b.c2 &&
+        a.c2 >= b.c1
+    );
+
+}
+
+// 指定セルが所属する結合範囲
+function findMemoMerge(m, r, c) {
+
+    return (m.merges || []).find(merge =>
+        r >= merge.r1 &&
+        r <= merge.r2 &&
+        c >= merge.c1 &&
+        c <= merge.c2
+    );
+
+}
+
+// 結合可能か判定
+function canMergeMemoRange(m, range) {
+
+    if (!range) return false;
+
+    if (
+        range.r1 === range.r2 &&
+        range.c1 === range.c2
+    ) return false;
+
+    if (
+        range.r1 < -1 ||
+        range.c1 < -1 ||
+        range.r2 >= m.rows.length ||
+        range.c2 >= m.cols.length
+    ) return false;
+
+    // 列見出しとデータ行をまたぐ結合は禁止
+    if (range.r1 === -1 && range.r2 >= 0) {
+        return false;
+    }
+
+    // 行見出しとデータ列をまたぐ結合は禁止
+    if (range.c1 === -1 && range.c2 >= 0) {
+        return false;
+    }
+
+    // 既存の結合範囲との重複は禁止
+    return !(m.merges || []).some(merge =>
+        memoRangesOverlap(merge, range)
+    );
+
+}
+
+// セル結合
+function mergeMemoCells() {
+
+    const m = memo();
+    const range = getMemoMergeRange();
+
+    normalizeMemoColumns(m);
+
+    if (!memoMergeMode) return;
+    if (!canMergeMemoRange(m, range)) return;
+
+    m.merges.push({ ...range });
+
+    memoMergeStart = null;
+    memoMergeEnd = null;
+
+    persist();
+    drawMemo();
+    updateMemoMergeControls();
+
+}
+
+// セル結合解除
+function unmergeMemoCells() {
+
+    if (!memoMergeMode || !memoMergeStart) {
+        return;
+    }
+
+    const m = memo();
+
+    normalizeMemoColumns(m);
+
+    const range = getMemoMergeRange() || {
+        r1: memoMergeStart.r,
+        r2: memoMergeStart.r,
+        c1: memoMergeStart.c,
+        c2: memoMergeStart.c
+    };
+
+    m.merges = m.merges.filter(merge =>
+        !memoRangesOverlap(merge, range)
+    );
+
+    memoMergeStart = null;
+    memoMergeEnd = null;
+
+    persist();
+    drawMemo();
+    updateMemoMergeControls();
+
+}
+
+// 選択範囲の取得
+function getMemoMergeRange() {
+
+    if (!memoMergeStart || !memoMergeEnd) {
+        return null;
+    }
+
+    return {
+        r1: Math.min(memoMergeStart.r, memoMergeEnd.r),
+        r2: Math.max(memoMergeStart.r, memoMergeEnd.r),
+        c1: Math.min(memoMergeStart.c, memoMergeEnd.c),
+        c2: Math.max(memoMergeStart.c, memoMergeEnd.c)
+    };
+
+}
+
+// 選択範囲の色を更新
+function updateMemoMergeSelection() {
+
+    const table = $('memoTable');
+
+    table.classList.toggle(
+        'merge-mode',
+        memoMergeMode
+    );
+
+    const range = getMemoMergeRange() || (
+        memoMergeStart ? {
+            r1: memoMergeStart.r,
+            r2: memoMergeStart.r,
+            c1: memoMergeStart.c,
+            c2: memoMergeStart.c
+        } : null
+    );
+
+    table.querySelectorAll(
+        '[data-merge-row]'
+    ).forEach(cell => {
+
+        const r = Number(cell.dataset.mergeRow);
+        const c = Number(cell.dataset.mergeCol);
+
+        const cellRange = {
+            r1: r,
+            r2: r + cell.rowSpan - 1,
+            c1: c,
+            c2: c + cell.colSpan - 1
+        };
+
+        const selected =
+            memoMergeMode &&
+            range &&
+            memoRangesOverlap(range, cellRange);
+
+        cell.classList.toggle(
+            'merge-selected',
+            Boolean(selected)
+        );
+
+    });
+
+}
+
+// セルを選択
+function selectMemoMergeCell(r, c) {
+
+    if (!memoMergeMode) return;
+
+    if (!memoMergeStart || memoMergeEnd) {
+
+        memoMergeStart = { r, c };
+        memoMergeEnd = null;
+
+    } else {
+
+        memoMergeEnd = { r, c };
+
+    }
+
+    updateMemoMergeControls();
+    updateMemoMergeSelection();
+
+}
+
+// セル結合モード中のクリックを取得
+$('memoTable').addEventListener('click', event => {
+
+    if (!memoMergeMode) return;
+
+    const cell = event.target.closest(
+        '[data-merge-row][data-merge-col]'
+    );
+
+    if (!cell) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    selectMemoMergeCell(
+        Number(cell.dataset.mergeRow),
+        Number(cell.dataset.mergeCol)
+    );
+
+}, true);
+
+// セル結合モードの切り替え
+function toggleMemoMergeMode() {
+
+    memoMergeMode = !memoMergeMode;
+
+    memoMergeStart = null;
+    memoMergeEnd = null;
+
+    updateMemoMergeControls();
+    updateMemoMergeSelection();
+
+}
+
+// セル結合用ボタンの表示更新
+function updateMemoMergeControls() {
+
+    $('memoMergeModeButton').textContent =
+        memoMergeMode
+            ? '結合モード終了'
+            : 'セル結合モード';
+
+    $('memoMergeModeButton').classList.toggle(
+        'primary',
+        memoMergeMode
+    );
+
+    $('memoMergeButton').classList.toggle(
+        'hiddenUI',
+        !memoMergeMode
+    );
+
+    $('memoUnmergeButton').classList.toggle(
+        'hiddenUI',
+        !memoMergeMode
+    );
+
+    const range = getMemoMergeRange();
+    const m = memo();
+
+    $('memoMergeButton').disabled =
+        !memoMergeMode ||
+        !canMergeMemoRange(m, range);
+
+    const selectedRange = range || (
+        memoMergeStart ? {
+            r1: memoMergeStart.r,
+            r2: memoMergeStart.r,
+            c1: memoMergeStart.c,
+            c2: memoMergeStart.c
+        } : null
+    );
+
+    $('memoUnmergeButton').disabled =
+        !memoMergeMode ||
+        !selectedRange ||
+        !(m.merges || []).some(merge =>
+            memoRangesOverlap(merge, selectedRange)
+        );
+
+    let message = '';
+
+    if (memoMergeMode) {
+
+        if (!memoMergeStart) {
+
+            message = '開始セルを選択してください';
+
+        } else if (!memoMergeEnd) {
+
+            message = '終了セルを選択してください';
+
+        } else {
+
+            const rows = range.r2 - range.r1 + 1;
+            const cols = range.c2 - range.c1 + 1;
+
+            message = `${rows}行 × ${cols}列を選択中`;
+
+        }
+
+    }
+
+    $('memoMergeMessage').textContent = message;
+
+}
+
 function normalizeMemoColumns(m) {
+    m.merges ||= [];
+
     m.colModes ||= m.cols.map(() => m.mode || 'check');
     m.colStates ||= m.cols.map(() => null);
 
@@ -5121,6 +5501,12 @@ function renderMemo() {
     const m = memo();
 
     normalizeMemoColumns(m);
+
+    memoMergeMode = false;
+    memoMergeStart = null;
+    memoMergeEnd = null;
+
+    updateMemoMergeControls();
 
     $('memoSelect').innerHTML = p.memos.map(x =>
         `<option value="${x.id}">${esc(x.name)}</option>`
@@ -5144,8 +5530,44 @@ $('cellMode').onchange = e => { memo().mode = e.target.value; persist(); renderM
 
 $('stateFilter').onchange = drawMemo;
 
+// 結合セルの描画情報を取得
+function memoMergeCellInfo(m, r, c) {
+
+    const merge = findMemoMerge(m, r, c);
+
+    if (!merge) {
+        return {
+            hidden: false,
+            attrs: ''
+        };
+    }
+
+    // 左上以外のセルは描画しない
+    if (r !== merge.r1 || c !== merge.c1) {
+        return {
+            hidden: true,
+            attrs: ''
+        };
+    }
+
+    const rowspan = merge.r2 - merge.r1 + 1;
+    const colspan = merge.c2 - merge.c1 + 1;
+
+    return {
+        hidden: false,
+        attrs: `
+            rowspan="${rowspan}"
+            colspan="${colspan}"
+        `
+    };
+
+}
+
+
 function drawMemo() {
+
     const m = memo();
+
     normalizeMemoColumns(m);
 
     const filter = $('stateFilter').value;
@@ -5154,45 +5576,98 @@ function drawMemo() {
         <table>
         <thead>
         <tr>
-            <th>縦軸 ＼ 横軸</th>
-            ${m.cols.map((c, i) => `
-                <th>
-                    <button onclick="axisMenu('col',${i})">
-                        ${esc(c)}
-                    </button>
-                </th>
-            `).join('')}
+    `;
+
+    // 左上のセル
+    html += `
+        <th
+            data-merge-row="-1"
+            data-merge-col="-1"
+        >
+            縦軸 ＼ 横軸
+        </th>
+    `;
+
+    // 列名
+    m.cols.forEach((c, i) => {
+
+        const info = memoMergeCellInfo(m, -1, i);
+
+        if (info.hidden) return;
+
+        html += `
+            <th
+                data-merge-row="-1"
+                data-merge-col="${i}"
+                ${info.attrs}
+            >
+                <button onclick="axisMenu('col',${i})">
+                    ${esc(c)}
+                </button>
+            </th>
+        `;
+
+    });
+
+    html += `
         </tr>
         </thead>
         <tbody>
     `;
 
     m.rows.forEach((r, i) => {
-        html += `
-            <tr data-memo-row="${i}">
-                <th>
+
+        html += `<tr data-memo-row="${i}">`;
+
+        // 行名
+        const rowInfo = memoMergeCellInfo(m, i, -1);
+
+        if (!rowInfo.hidden) {
+
+            html += `
+                <th
+                    data-merge-row="${i}"
+                    data-merge-col="-1"
+                    ${rowInfo.attrs}
+                >
                     <button onclick="axisMenu('row',${i})">
                         ${esc(r)}
                     </button>
                 </th>
-        `;
+            `;
 
+        }
+
+        // 通常のデータセル
         m.cols.forEach((c, j) => {
+
+            const info = memoMergeCellInfo(m, i, j);
+
+            if (info.hidden) return;
+
             const key = `${i}:${j}`;
+
             const mode = m.colModes[j];
+
             const states = memoColumnStates(m, j);
 
             const raw = m.cells[key] ?? 0;
-            const v = raw >= 0 && raw < states.length ? raw : 0;
+
+            const v =
+                raw >= 0 && raw < states.length
+                    ? raw
+                    : 0;
+
             const state = states[v] || states[0];
 
             let content;
 
             if (mode === 'text') {
+
                 content = `
                     <input
                         type="text"
-                        value="${esc(String(raw ?? ''))}"
+                        value="${esc(String(m.cells[key] ?? ''))}"
                         placeholder="自由入力"
                         oninput="setTextCell('${key}',this.value)"
                         style="
@@ -5202,47 +5677,77 @@ function drawMemo() {
                         "
                     >
                 `;
+
             } else if (mode === 'check') {
+
                 content = `
                     <label>
-                        <input type="checkbox"
+                        <input
+                            type="checkbox"
                             ${v === 1 ? 'checked' : ''}
-                            onchange="setCell('${key}',this.checked?1:0)">
+                            onchange="setCell('${key}',this.checked?1:0)"
+                        >
                         ${esc(state.name)}
                     </label>
                 `;
+
             } else {
+
                 content = `
-                    <select onchange="setCell('${key}',Number(this.value))">
+                    <select
+                        onchange="setCell('${key}',Number(this.value))"
+                    >
                         ${states.map((s, k) => `
-                            <option value="${k}" ${k === v ? 'selected' : ''}>
+                            <option
+                                value="${k}"
+                                ${k === v ? 'selected' : ''}
+                            >
                                 ${esc(s.name)}
                             </option>
                         `).join('')}
                     </select>
                 `;
+
             }
 
             html += `
-                <td style="
-                    background:${mode === 'text' ? '#ffffff' : state.color};
-                    ${mode !== 'text' && filter !== 'all' && String(v) !== filter
-                        ? 'opacity:.22;' : ''}
-                ">
+                <td
+                    data-merge-row="${i}"
+                    data-merge-col="${j}"
+                    ${info.attrs}
+                    style="
+                        background:${mode === 'text'
+                            ? '#ffffff'
+                            : state.color};
+
+                        ${mode !== 'text' &&
+                          filter !== 'all' &&
+                          String(v) !== filter
+                            ? 'opacity:.22;'
+                            : ''}
+                    "
+                >
                     ${content}
                 </td>
             `;
+
         });
 
         html += '</tr>';
+
     });
 
-    $('memoTable').innerHTML = html + '</tbody></table>';
+    $('memoTable').innerHTML =
+        html + '</tbody></table>';
+
+    updateMemoMergeSelection();
 
     if ($('memoRowSearch').value.trim()) {
         searchMemoRow();
     }
+
 }
+
 
 function searchMemoRow(jump = false) {
     const input = $('memoRowSearch');
@@ -5362,7 +5867,80 @@ function deleteMemo() { const p = project(); if (p.memos.length === 1)
 
     return; p.memos = p.memos.filter(x => x.id !== memo().id); p.memoId = p.memos[0].id; persist(); renderMemo(); }
 
-function shiftCells(m, axis, index, delta, remove = false) { const out = {}; for (const [k, v] of Object.entries(m.cells)) {
+// 行・列の追加・削除に合わせて結合範囲を調整
+function shiftMemoMerges(m, axis, index, remove = false) {
+
+    normalizeMemoColumns(m);
+
+    const start = axis === 'row' ? 'r1' : 'c1';
+    const end = axis === 'row' ? 'r2' : 'c2';
+
+    m.merges = m.merges.map(original => {
+
+        const merge = { ...original };
+
+        if (remove) {
+
+            if (index < merge[start]) {
+
+                merge[start]--;
+                merge[end]--;
+
+            } else if (index <= merge[end]) {
+
+                merge[end]--;
+
+            }
+
+        } else {
+
+            if (index <= merge[start]) {
+
+                merge[start]++;
+                merge[end]++;
+
+            } else if (index <= merge[end]) {
+
+                merge[end]++;
+
+            }
+
+        }
+
+        return merge;
+
+    }).filter(merge =>
+
+        merge.r1 <= merge.r2 &&
+        merge.c1 <= merge.c2 &&
+
+        (
+            merge.r1 !== merge.r2 ||
+            merge.c1 !== merge.c2
+        )
+
+    );
+
+    resetMemoMergeSelection();
+
+}
+
+// 選択状態をリセット
+function resetMemoMergeSelection() {
+
+    memoMergeStart = null;
+    memoMergeEnd = null;
+
+    updateMemoMergeControls();
+    updateMemoMergeSelection();
+
+}
+
+    function shiftCells(m, axis, index, delta, remove = false) {
+
+        shiftMemoMerges(m, axis, index, remove);
+
+    const out = {}; for (const [k, v] of Object.entries(m.cells)) {
 
     let [i, j] = k.split(':').map(Number);
 
@@ -5397,6 +5975,7 @@ function insertAxis(axis, index) {
     normalizeMemoColumns(m);
 
     const arr = axis === 'row' ? m.rows : m.cols;
+
     index = index ?? arr.length;
 
     const name = prompt(
@@ -5519,6 +6098,14 @@ function applyMemoTagRows() {
 
     // 行が変わるため既存のセル値を初期化
     m.cells = {};
+
+    // 行に関係する結合だけ解除
+    // 列名の横方向の結合は維持
+    m.merges = (m.merges || []).filter(
+        merge => merge.r1 === -1 && merge.r2 === -1
+    );
+
+    resetMemoMergeSelection();
 
     selectedCell = null;
 
@@ -5730,24 +6317,62 @@ function removeColState(i, k) {
     editColStates(i);
 }
 
+
 function axisAction(axis, i, action) {
     const m = memo();
     normalizeMemoColumns(m);
 
     const arr = axis === 'row' ? m.rows : m.cols;
 
+    // 結合範囲に関係する行・列の移動を制限
+    if (action === 'up' || action === 'down') {
+
+        const target = action === 'up'
+            ? i - 1
+            : i + 1;
+
+        const start = axis === 'row' ? 'r1' : 'c1';
+        const end = axis === 'row' ? 'r2' : 'c2';
+
+        const affected = (m.merges || []).some(merge =>
+
+            (
+                i >= merge[start] &&
+                i <= merge[end]
+            ) ||
+
+            (
+                target >= merge[start] &&
+                target <= merge[end]
+            )
+
+        );
+
+        if (affected) {
+            alert(
+                '結合セルに関係する行・列は移動できません。\n' +
+                '先にセル結合を解除してください。'
+            );
+
+            return;
+        }
+    }
+
     $('dialog').close();
 
+    // 行・列の挿入
     if (action === 'before' || action === 'after') {
         return insertAxis(axis, i + (action === 'after' ? 1 : 0));
     }
 
+    // 名前変更
     if (action === 'rename') {
         const v = prompt('名前', arr[i]);
         if (v === null) return;
         arr[i] = v;
     }
 
+    // 削除
     else if (action === 'delete') {
         if (arr.length === 1) {
             alert('最低1つ必要です');
@@ -5766,6 +6391,7 @@ function axisAction(axis, i, action) {
         shiftCells(m, axis, i, -1, true);
     }
 
+    // 移動
     else {
         const j = i + (action === 'up' ? -1 : 1);
 
@@ -5803,6 +6429,7 @@ function axisAction(axis, i, action) {
     persist();
     drawMemo();
 }
+
 
 function editStates() { const m = memo(); dialog(`<h2>状態と色</h2>${m.states.map((s, i) => `<div class="flex subrow"><input value="${esc(s.name)}" onchange="changeState(${i},'name',this.value)"><input type="color" value="${s.color}" onchange="changeState(${i},'color',this.value)">${i > 1 ? `<button class="danger" onclick="removeState(${i})">削除</button>` : ''}</div>`).join('')}<button onclick="addState()">状態追加</button><p class="muted">チェック式では未設定・完了の2状態を使用します。</p>`); }
 
