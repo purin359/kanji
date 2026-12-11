@@ -1026,9 +1026,16 @@ dialog::backdrop {
     color: #a00000;
 }
 
-/* 検索タグの範囲内でのみ使用されている常用外漢字 */
+/* 検索範囲内でのみ使用されている常用外漢字 */
 .char.scope-only {
     border: 2px solid #000000;
+}
+
+/* スマホ表示時 */
+@media (max-width: 600px) {
+    .char.scope-only {
+        border-width: 1px;
+    }
 }
 </style>
  </head>
