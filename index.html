@@ -1145,6 +1145,42 @@ dialog::backdrop {
         padding: 3px 6px;
     }
 }
+
+/* 漢字表：切り替えボタン */
+.filter-toggle {
+    min-height: 34px;
+    padding: 5px 12px;
+    background: #ffffff;
+    color: #435674;
+    border: 1px solid #cbd5e3;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.filter-toggle.active {
+    background: #245db4;
+    color: #ffffff;
+    border-color: #245db4;
+}
+
+.filter-toggle.active:hover {
+    background: #184d9c;
+}
+
+.filter-toggle:disabled {
+    opacity: .4;
+    cursor: default;
+}
+
+@media (max-width: 600px) {
+    .filter-toggle {
+        min-height: 30px;
+        padding: 4px 8px;
+        font-size: 12px;
+    }
+}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
  </head>
@@ -1215,11 +1251,31 @@ dialog::backdrop {
 
         <label>
             表示対象
-            <select id="tagDisplayMode" onchange="renderTable()">
-                <option value="appeared">登場</option>
-                <option value="missing">未登場</option>
-            </select>
+
+            <button
+                type="button"
+                id="tagDisplayModeButton"
+                class="filter-toggle active"
+                onclick="toggleTagDisplayMode()"
+            >
+                登場
+            </button>
         </label>
+
+        <input
+            type="hidden"
+            id="tagDisplayMode"
+            value="appeared"
+        >
+
+        <button
+            type="button"
+            id="unverifiedFilterButton"
+            class="filter-toggle"
+            onclick="toggleUnverifiedFilter()"
+        >
+            実機未確認のみ
+        </button>
 
         <label id="includeHigherMajorsLabel">
             <input
@@ -2794,16 +2850,27 @@ function currentTagFilter() {
 
     result.freeTags = filterSelected('filterFreeTag');
 
-    result.active =
+    result.unverifiedOnly = unverifiedOnly;
+
+    result.tagActive =
         ['major', 'middle', 'minor'].some(
             key => result[key].selected.length > 0
         ) ||
         result.freeTags.length > 0;
 
+    result.active =
+        result.tagActive ||
+        result.unverifiedOnly;
+
     return result;
 }
 
 function matchesTagFilter(entry, f) {
+
+    // 実機確認済みの登録を除外
+    if (f.unverifiedOnly && entry.verified) {
+        return false;
+    }
 
     for (const key of ['major', 'middle', 'minor']) {
 
@@ -2931,6 +2998,74 @@ function clearTagFilters() {
     closeTagSuggestions();
 }
 
+let unverifiedOnly = false;
+
+// 登場・未登場の切り替え
+function toggleTagDisplayMode() {
+
+    const mode = $('tagDisplayMode');
+
+    if (mode.disabled) return;
+
+    mode.value = mode.value === 'appeared'
+        ? 'missing'
+        : 'appeared';
+
+    if (mode.value === 'missing') {
+        unverifiedOnly = false;
+    }
+
+    renderTable();
+
+}
+
+
+// 実機未確認のみの切り替え
+function toggleUnverifiedFilter() {
+
+    if ($('tagDisplayMode').value === 'missing') {
+        return;
+    }
+
+    unverifiedOnly = !unverifiedOnly;
+
+    renderTable();
+
+}
+
+
+// ボタンの表示を更新
+function updateFilterToggleButtons() {
+
+    const mode = $('tagDisplayMode');
+
+    const modeButton = $('tagDisplayModeButton');
+
+    const unverifiedButton = $('unverifiedFilterButton');
+
+    const missing = mode.value === 'missing';
+
+    modeButton.textContent = missing
+        ? '未登場'
+        : '登場';
+
+    modeButton.classList.toggle('active', !missing);
+
+    modeButton.disabled = mode.disabled;
+
+    if (missing) {
+        unverifiedOnly = false;
+    }
+
+    unverifiedButton.disabled = missing;
+
+    unverifiedButton.classList.toggle(
+        'active',
+        unverifiedOnly
+    );
+
+}
+
 // 切り替えボタンの有効・無効を更新
 function updateTagDisplayControls() {
 
@@ -2971,6 +3106,8 @@ function updateTagDisplayControls() {
 
     $('includeHigherMajorsLabel').style.display =
     higher.disabled ? 'none' : 'inline-flex';
+
+    updateFilterToggleButtons();
 
 }
 
@@ -3331,12 +3468,17 @@ function charButton(p, c, f, key) {
         entries.some(x => x.word.includes(key));
 
         // 検索範囲内でのみ使われている常用外漢字か判定
-    const scopeOnly =
+        const scopeOnly =
         !standard.has(c) &&
-        f.active &&
+        f.tagActive &&
         !missingMode &&
         entries.length > 0 &&
-        entries.length === occurrences(p, c).length;
+        occurrences(p, c).every(entry =>
+            matchesTagFilter(entry, {
+                ...f,
+                unverifiedOnly: false
+            })
+        );
 
     return `
         <button
