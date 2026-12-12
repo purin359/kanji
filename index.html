@@ -1112,7 +1112,41 @@ dialog::backdrop {
     max-width: 100%;
     white-space: normal;
 }
+
+/* 漢字表：画像保存ボタン */
+.grade {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.grade-pdf-button {
+    margin-left: auto;
+    flex-shrink: 0;
+    min-height: 28px;
+    padding: 4px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #245db4;
+    background: #ffffff;
+    border: 1px solid #cbd5e3;
+    border-radius: 6px;
+    white-space: nowrap;
+}
+
+.grade-pdf-button:hover {
+    background: #dbe8fc;
+}
+
+@media (max-width: 600px) {
+    .grade-pdf-button {
+        font-size: 10px;
+        min-height: 25px;
+        padding: 3px 6px;
+    }
+}
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
  </head>
  <body>
   <header>
@@ -3078,6 +3112,14 @@ function renderTableIndexed() {
                  onclick="toggleGrade('${g.id}')">
                 ${expanded[g.id] ? '▶' : '▼'}
                 ${g.label} (${g.used}/${g.total}) ${((g.used / g.total) * 100).toFixed(1)}%
+
+                <button
+                    type="button"
+                    class="grade-pdf-button"
+                    onclick="event.stopPropagation();saveKanjiImage('${g.id}')"
+                >
+                    画像で保存
+                </button>
             </div>
 
             <div class="grid"
@@ -3167,6 +3209,14 @@ function renderTableIndexed() {
              onclick="toggleGrade('standard')">
             ${expanded.standard ? '▶' : '▼'}
             常用漢字 (${standardUsed}/${standardTotal}) ${((standardUsed / standardTotal) * 100).toFixed(1)}%
+
+            <button
+                type="button"
+                class="grade-pdf-button"
+                onclick="event.stopPropagation();saveKanjiImage('standard')"
+            >
+                画像で保存
+            </button>
         </div>
 
         <div id="standard"
@@ -3177,6 +3227,14 @@ function renderTableIndexed() {
                 ${expanded.elementary ? '▶' : '▼'}
                 小学生で習う漢字
                 (${elementaryUsed}/${elementaryTotal}) ${((elementaryUsed / elementaryTotal) * 100).toFixed(1)}%
+
+                <button
+                    type="button"
+                    class="grade-pdf-button"
+                    onclick="event.stopPropagation();saveKanjiImage('elementary')"
+                >
+                    画像で保存
+                </button>
             </div>
 
             <div id="elementary"
@@ -3196,6 +3254,14 @@ function renderTableIndexed() {
                 onclick="toggleGrade('extra')">
                 ${expanded.extra ? '▶' : '▼'}
                 常用漢字外 ${extras.length}種類
+
+                <button
+                    type="button"
+                    class="grade-pdf-button"
+                    onclick="event.stopPropagation();saveKanjiImage('extra')"
+                >
+                    画像で保存
+                </button>
             </div>
 
             <div id="extra"
@@ -3281,6 +3347,323 @@ function charButton(p, c, f, key) {
             ${esc(c)}
         </button>
     `;
+
+}
+
+// 漢字表を画像で保存
+let kanjiImageSaving = false;
+
+async function saveKanjiImage(id) {
+
+    if (kanjiImageSaving) return;
+
+    const target = $(id);
+
+    if (!target) return;
+
+    // 見出しの文字を取得
+    function getHeadingText(el) {
+
+        if (!el) return '';
+
+        const copy = el.cloneNode(true);
+
+        copy.querySelectorAll('.grade-pdf-button')
+            .forEach(button => button.remove());
+
+        return copy.textContent
+            .replace(/[▶▼▲▽△]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+    }
+
+    const title = getHeadingText(
+        target.previousElementSibling
+    );
+
+    // 保存確認
+    if (!confirm(
+        `${title}\n画像で保存しますか？`
+    )) return;
+
+    if (!window.html2canvas) {
+
+        alert('画像保存機能を読み込めませんでした。');
+
+        return;
+
+    }
+
+    kanjiImageSaving = true;
+
+    let container = null;
+
+    try {
+
+        const projectName = project().name;
+
+        // 対象範囲の漢字表を取得
+        const grids = target.classList.contains('grid')
+            ? [target]
+            : [...target.querySelectorAll('.grid')];
+
+        // 画像生成専用領域
+        container = document.createElement('div');
+
+        container.style.cssText = `
+            position: fixed;
+            left: -10000px;
+            top: 0;
+            width: 1000px;
+            padding: 15px;
+            background: #ffffff;
+            color: #263448;
+            box-sizing: border-box;
+            font-family: "Noto Sans JP",
+                         "Yu Gothic",
+                         sans-serif;
+            pointer-events: none;
+        `;
+
+        // タイトル
+        container.innerHTML = `
+            <div style="
+                font-size:24px;
+                font-weight:bold;
+                margin-bottom:4px;
+            ">
+                ${esc(title)}
+            </div>
+
+            <div style="
+                font-size:15px;
+                color:#65758a;
+                margin-bottom:12px;
+            ">
+                ${esc(projectName)}
+            </div>
+        `;
+
+        // 学年ごとに漢字表を作成
+        for (const grid of grids) {
+
+            const gradeTitle = getHeadingText(
+                grid.previousElementSibling
+            );
+
+            // 学年見出し
+            if (grids.length > 1) {
+
+                const label = document.createElement('div');
+
+                label.textContent = gradeTitle;
+
+                label.style.cssText = `
+                    background: #eaf0fa;
+                    border: 1px solid #dbe5f4;
+                    border-radius: 5px;
+                    padding: 7px 10px;
+                    margin: 12px 0 5px;
+                    font-size: 17px;
+                    font-weight: 700;
+                `;
+
+                container.appendChild(label);
+
+            }
+
+            // 横20列
+            const table = document.createElement('div');
+
+            table.style.cssText = `
+                display: grid;
+                grid-template-columns:
+                    repeat(20, minmax(0, 1fr));
+                gap: 2px;
+                margin-bottom: 8px;
+            `;
+
+            const cells = grid.querySelectorAll('.char');
+
+            for (const original of cells) {
+
+                const cell = document.createElement('div');
+
+                cell.textContent =
+                    original.textContent.trim();
+
+                cell.style.cssText = `
+                    display: flex;
+                    align-items: center;
+                    justify-content: center;
+                    height: 40px;
+                    min-width: 0;
+                    box-sizing: border-box;
+                    border: 1px solid #cdd3dc;
+                    border-radius: 3px;
+                    background: #ffffff;
+                    font-size: 22px;
+                    line-height: 1;
+                `;
+
+                // 背景色を維持
+                if (original.style.background) {
+
+                    cell.style.background =
+                        original.style.background;
+
+                }
+
+                if (original.style.backgroundColor) {
+
+                    cell.style.backgroundColor =
+                        original.style.backgroundColor;
+
+                }
+
+                // 文字色を維持
+                if (original.style.color) {
+
+                    cell.style.color =
+                        original.style.color;
+
+                }
+
+                // 登場済み
+                if (original.classList.contains('used')) {
+
+                    cell.style.fontWeight = '700';
+
+                }
+
+                // 薄い表示
+                if (original.classList.contains('hidden')) {
+
+                    cell.style.opacity = '.22';
+
+                }
+
+                // 絞り込み範囲専用の黒枠
+                if (original.classList.contains('scope-only')) {
+
+                    cell.style.border = '2px solid #000';
+
+                }
+
+                table.appendChild(cell);
+
+            }
+
+            if (cells.length === 0) {
+
+                const empty = document.createElement('div');
+
+                empty.textContent = '該当する漢字なし';
+                empty.style.gridColumn = '1 / -1';
+
+                table.appendChild(empty);
+
+            }
+
+            container.appendChild(table);
+
+        }
+
+        document.body.appendChild(container);
+
+        // フォントの読み込みを待つ
+        if (document.fonts) {
+
+            await document.fonts.ready;
+
+        }
+
+        // 長い漢字表でも画像サイズが大きくなりすぎないよう調整
+        const width = container.offsetWidth;
+        const height = container.offsetHeight;
+
+        const scale = Math.min(
+            2,
+            16000 / Math.max(width, height),
+            Math.sqrt(12000000 / (width * height))
+        );
+
+        // 高画質画像を生成
+        const canvas = await html2canvas(container, {
+
+            scale: scale,
+            backgroundColor: '#ffffff',
+            logging: false
+
+        });
+
+        // ファイル名の日付
+        const date = new Date();
+
+        const dateText =
+            date.getFullYear() +
+            String(date.getMonth() + 1).padStart(2, '0') +
+            String(date.getDate()).padStart(2, '0');
+
+        const filename =
+            `${projectName}_${title}_${dateText}`
+                .replace(/[\\/:*?"<>|]/g, '_');
+
+        // PNG画像として保存
+        const blob = await new Promise(resolve => {
+
+            canvas.toBlob(resolve, 'image/png');
+
+        });
+
+        if (!blob) {
+
+            throw new Error('画像を生成できませんでした。');
+
+        }
+
+        const url = URL.createObjectURL(blob);
+
+        const link = document.createElement('a');
+
+        link.href = url;
+        link.download = `${filename}.png`;
+
+        document.body.appendChild(link);
+
+        link.click();
+        link.remove();
+
+        setTimeout(() => {
+
+            URL.revokeObjectURL(url);
+
+        }, 10000);
+
+        canvas.width = 0;
+        canvas.height = 0;
+
+    } catch (error) {
+
+        console.error('画像保存エラー:', error);
+
+        alert(
+            '画像の保存に失敗しました。\n' +
+            error.message
+        );
+
+    } finally {
+
+        if (container) {
+
+            container.remove();
+
+        }
+
+        kanjiImageSaving = false;
+
+    }
 
 }
 
