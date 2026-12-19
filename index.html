@@ -1181,6 +1181,28 @@ dialog::backdrop {
         font-size: 12px;
     }
 }
+
+/* スマホで漢字表の見出しを1行にする */
+@media (max-width: 600px) {
+
+    .grade {
+        font-size: clamp(8px, 3.2vw, 13px);
+        white-space: nowrap;
+        gap: 4px;
+        padding: 10px 6px;
+        letter-spacing: -0.3px;
+    }
+
+    .grade-pdf-button {
+        font-size: 9px;
+        padding: 3px 5px;
+        min-height: 24px;
+        margin-left: auto;
+        flex-shrink: 0;
+        letter-spacing: 0;
+    }
+
+}
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
  </head>
